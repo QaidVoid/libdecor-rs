@@ -313,7 +313,12 @@ impl<'a> Frame<'a> {
 
         let title = slot.title.clone();
         let visible = slot.visible;
-        if let Some(dec) = slot.csd.as_mut().filter(|_| visible) {
+        if let Some(dec) = slot.csd.as_mut() {
+            if !visible {
+                dec.hide();
+                return Ok(());
+            }
+            dec.show();
             dec.active = slot.window_state.contains(WindowState::ACTIVE);
             dec.buttons = compute_buttons(
                 slot.capabilities,
