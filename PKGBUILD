@@ -6,7 +6,7 @@ pkgrel=1
 pkgdesc="Client-side decorations for Wayland, in pure Rust without GTK/D-Bus dependencies"
 arch=('x86_64' 'aarch64')
 url=https://github.com/QaidVoid/libdecor-rs
-license=('MIT')
+license=('MIT OR Apache-2.0')
 depends=('glibc')
 makedepends=('cargo' 'rust' 'git')
 provides=('libdecor' 'libdecor-0.so')
@@ -23,4 +23,5 @@ package() {
   cd "$srcdir"/"$pkgname"
   install -Dm755 ./target/release/libdecor_0.so "$pkgdir"/usr/lib/libdecor-0.so.0
   ln -s libdecor-0.so.0 "$pkgdir"/usr/lib/libdecor-0.so
+  install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir"/usr/share/licenses/"$pkgname"
 }
