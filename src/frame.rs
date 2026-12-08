@@ -302,7 +302,7 @@ impl<'a> Frame<'a> {
         let slot = self.slot_mut()?;
         let (width, height) = slot.content_size;
 
-        let (top, bottom, left, right) = slot.decoration_overhead();
+        let (top, bottom, left, right) = slot.decoration_overhead(slot.window_state);
         if slot.csd.is_some() && width > 0 && height > 0 {
             slot.xdg_surface.set_window_geometry(
                 -left,
@@ -312,10 +312,11 @@ impl<'a> Frame<'a> {
             );
         }
 
+        let shown = slot.shows_csd(slot.window_state);
         let Some(dec) = slot.csd.as_mut() else {
             return Ok(());
         };
-        if !slot.visible {
+        if !shown {
             dec.hide();
             return Ok(());
         }

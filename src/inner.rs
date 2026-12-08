@@ -105,11 +105,17 @@ pub(crate) struct FrameSlot {
 }
 
 impl FrameSlot {
+    /// True when libdecor draws decorations for this frame in `state`.
+    /// Fullscreen windows are never decorated.
+    pub(crate) fn shows_csd(&self, state: WindowState) -> bool {
+        self.csd.is_some() && self.visible && !state.contains(WindowState::FULLSCREEN)
+    }
+
     /// Decoration overhead in each direction `(top, bottom, left, right)`
-    /// in surface-local pixels. Zero in every dimension when no CSD is
-    /// active or the decorations are hidden.
-    pub(crate) fn decoration_overhead(&self) -> (i32, i32, i32, i32) {
-        if self.csd.is_some() && self.visible {
+    /// in surface-local pixels for a frame in `state`. Zero in every
+    /// dimension when no decorations are drawn.
+    pub(crate) fn decoration_overhead(&self, state: WindowState) -> (i32, i32, i32, i32) {
+        if self.shows_csd(state) {
             (
                 TITLEBAR_HEIGHT + BORDER_WIDTH,
                 BORDER_WIDTH,
@@ -124,7 +130,7 @@ impl FrameSlot {
     /// Vertical decoration above the content surface (titlebar, when
     /// CSD is active).
     pub(crate) fn top_decoration(&self) -> i32 {
-        self.decoration_overhead().0
+        self.decoration_overhead(self.window_state).0
     }
 }
 
@@ -235,7 +241,8 @@ impl Dispatch<XdgSurface, FrameKey> for Inner {
                 return;
             };
             let pending = std::mem::take(&mut slot.pending);
-            let (top, bottom, left, right) = slot.decoration_overhead();
+            let state = pending.window_state.unwrap_or(slot.window_state);
+            let (top, bottom, left, right) = slot.decoration_overhead(state);
             let size_adjusted = pending
                 .size
                 .map(|(w, h)| ((w - left - right).max(1), (h - top - bottom).max(1)));
