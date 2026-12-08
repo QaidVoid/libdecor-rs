@@ -16,9 +16,9 @@
 //! backend's thread-local dispatcher, which would otherwise panic when
 //! libwayland (rather than Rust) dispatches it. Its `done` handler runs
 //! on the application's thread inside the application's own dispatch, and
-//! there we drain and deliver libdecor's queued events. The background
-//! [`ContextHandle`](crate::dispatch) thread still services the private
-//! queue (input); the pump only delivers.
+//! there we dispatch the private queue, then drain and deliver libdecor's
+//! queued events. The background [`ContextHandle`](crate::dispatch) thread
+//! also services the private queue, so input keeps flowing between pumps.
 //!
 //! # Teardown ordering
 //!
@@ -59,6 +59,8 @@ pub(crate) struct PumpState {
     /// libwayland's heap, so we always defer it by a frame, when the proxy
     /// is no longer being dispatched.
     pending_destroy: *mut wl_proxy,
+    /// One-shot callbacks from [`sync_after_request`] still in flight.
+    extra: Vec<*mut wl_proxy>,
     /// True while we are inside [`sync_done`].
     in_dispatch: bool,
 }
@@ -74,6 +76,7 @@ pub(crate) unsafe fn create(ctx: *mut ContextBox, display: *mut c_void) -> *mut 
         display: display.cast(),
         cb: core::ptr::null_mut(),
         pending_destroy: core::ptr::null_mut(),
+        extra: Vec::new(),
         in_dispatch: false,
     }));
     // Arm under the lock so the raw libwayland call is serialized with the
@@ -89,12 +92,50 @@ pub(crate) unsafe fn create(ctx: *mut ContextBox, display: *mut c_void) -> *mut 
 /// libwayland proxy churn from running concurrently with the worker's,
 /// which corrupts libwayland's object map.
 unsafe fn arm(pump: *mut PumpState) {
-    let display = unsafe { (*pump).display };
-    if display.is_null() {
+    let cb = unsafe { new_sync(pump) };
+    if !cb.is_null() {
+        unsafe { (*pump).cb = cb };
+    }
+}
+
+/// Make the pump deliver the `configure` that answers a request the
+/// caller just sent, before the application's next `wl_display.sync`
+/// completes.
+///
+/// Applications such as SDL send a sync right after `set_fullscreen` and
+/// similar requests, and expect the configure to be handled once its
+/// `done` arrives. That holds on the default queue, where events keep
+/// their order, but not across libdecor's private queue. This one-shot
+/// sync is sent before the application's, so its `done` arrives after
+/// the configure and before the application's `done`.
+///
+/// # Safety
+///
+/// `ctx` must be a live context.
+pub(crate) unsafe fn sync_after_request(ctx: *mut ContextBox) {
+    let pump = unsafe { (*ctx).pump };
+    if pump.is_null() {
         return;
     }
+    unsafe {
+        (*ctx).rust.with(|_| {
+            let cb = new_sync(pump);
+            if !cb.is_null() {
+                (*pump).extra.push(cb);
+            }
+        })
+    };
+}
+
+/// Send a `wl_display.sync` on the default queue with the pump as its
+/// listener. The caller must hold the context lock (see [`arm`]).
+unsafe fn new_sync(pump: *mut PumpState) -> *mut wl_proxy {
+    let display = unsafe { (*pump).display };
+    if display.is_null() {
+        return core::ptr::null_mut();
+    }
     let Some(iface) = WlCallback::interface().c_ptr else {
-        return;
+        return core::ptr::null_mut();
     };
     let iface = iface as *const wl_interface;
     // The lone argument is the new-id placeholder; libwayland fills it in.
@@ -110,7 +151,7 @@ unsafe fn arm(pump: *mut PumpState) {
         )
     };
     if cb.is_null() {
-        return;
+        return cb;
     }
     unsafe {
         ffi_dispatch!(
@@ -120,8 +161,8 @@ unsafe fn arm(pump: *mut PumpState) {
             SYNC_LISTENER.as_ptr() as *mut _,
             pump.cast::<c_void>()
         );
-        (*pump).cb = cb;
     }
+    cb
 }
 
 /// `wl_callback.done` handler. Runs on the application's thread.
@@ -141,21 +182,31 @@ unsafe extern "C" fn sync_done(data: *mut c_void, cb: *mut wl_proxy, _serial: u3
 
     // Phase 1, under the lock: hand the previous frame's spent callback to
     // the worker for destruction (we must not destroy default-queue proxies
-    // here, inside the application's own dispatch of that queue), drain
-    // events, and re-arm. Holding the lock serializes the re-arm with the
-    // worker. The current `cb` is deferred one frame so libwayland is fully
-    // done with it before the worker destroys it.
+    // here, inside the application's own dispatch of that queue), dispatch
+    // and drain events, and re-arm. Holding the lock serializes the re-arm
+    // with the worker. The current `cb` is deferred one frame so libwayland
+    // is fully done with it before the worker destroys it. Dispatching the
+    // private queue here, not only in the worker, delivers events that the
+    // compositor sent before this `done` (see `sync_after_request`).
+    let rearm = unsafe { (*pump).cb } == cb;
     let events = unsafe {
         (*ctx).rust.with(|c| {
             let prev = (*pump).pending_destroy;
             (*ctx).rust.queue_destroy(prev);
             (*pump).pending_destroy = cb;
-            (*pump).cb = core::ptr::null_mut();
+            if rearm {
+                (*pump).cb = core::ptr::null_mut();
+            } else {
+                (*pump).extra.retain(|&p| p != cb);
+            }
+            let _ = c.dispatch_pending();
             let mut events = Vec::new();
             while let Some(ev) = c.poll_event() {
                 events.push(ev);
             }
-            arm(pump);
+            if rearm {
+                arm(pump);
+            }
             events
         })
     };
@@ -187,7 +238,7 @@ pub(crate) unsafe fn detach(boxed: &mut ContextBox) {
         // will free it.
         return;
     }
-    // Normal teardown: destroy the armed callback and the deferred one,
+    // Normal teardown: destroy the armed, deferred and one-shot callbacks,
     // then free the pump. Neither is currently being dispatched.
     let cb = unsafe { (*pump).cb };
     if !cb.is_null() {
@@ -196,6 +247,9 @@ pub(crate) unsafe fn detach(boxed: &mut ContextBox) {
     let prev = unsafe { (*pump).pending_destroy };
     if !prev.is_null() {
         unsafe { ffi_dispatch!(wayland_client_handle(), wl_proxy_destroy, prev) };
+    }
+    for extra in unsafe { std::mem::take(&mut (*pump).extra) } {
+        unsafe { ffi_dispatch!(wayland_client_handle(), wl_proxy_destroy, extra) };
     }
     drop(unsafe { Box::from_raw(pump) });
 }

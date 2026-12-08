@@ -563,6 +563,7 @@ pub unsafe extern "C" fn libdecor_frame_set_maximized(frame: *mut libdecor_frame
             let _ = f.set_maximized();
         }
     });
+    unsafe { sync_after_request(frame) };
 }
 
 /// Request the window to leave the maximized state.
@@ -573,6 +574,7 @@ pub unsafe extern "C" fn libdecor_frame_unset_maximized(frame: *mut libdecor_fra
             let _ = f.unset_maximized();
         }
     });
+    unsafe { sync_after_request(frame) };
 }
 
 /// Request the window to enter fullscreen on the given output (or let
@@ -588,6 +590,7 @@ pub unsafe extern "C" fn libdecor_frame_set_fullscreen(
             let _ = f.set_fullscreen(output_proxy.as_ref());
         }
     });
+    unsafe { sync_after_request(frame) };
 }
 
 /// Request the window to leave fullscreen.
@@ -598,6 +601,7 @@ pub unsafe extern "C" fn libdecor_frame_unset_fullscreen(frame: *mut libdecor_fr
             let _ = f.unset_fullscreen();
         }
     });
+    unsafe { sync_after_request(frame) };
 }
 
 /// Return whether the frame is currently in a floating state.
@@ -679,6 +683,17 @@ unsafe fn proxy_from_ptr<P: Proxy>(frame: *mut libdecor_frame, ptr: *mut c_void)
     let id = unsafe { ObjectId::from_ptr(P::interface(), ptr.cast()) }.ok()?;
     let conn = ctx.rust.with(|c| c.connection().clone());
     P::from_id(&conn, id).ok()
+}
+
+/// See [`crate::pump::sync_after_request`].
+///
+/// # Safety
+///
+/// `frame` must be a valid frame handle or null.
+unsafe fn sync_after_request(frame: *mut libdecor_frame) {
+    if let Some(b) = unsafe { FrameBox::as_mut(frame) } {
+        unsafe { crate::pump::sync_after_request(b.ctx.as_ptr()) };
+    }
 }
 
 fn with_frame<F>(frame: *mut libdecor_frame, body: F)
