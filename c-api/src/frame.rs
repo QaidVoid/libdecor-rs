@@ -147,18 +147,27 @@ pub unsafe extern "C" fn libdecor_frame_set_user_data(
     }
 }
 
-/// Set the decoration visibility flag.
+/// Show or hide the frame's decorations.
+///
+/// Once the frame has a content size, the change is applied immediately
+/// and the frame's `commit` callback asks the client to commit its
+/// surface, matching upstream libdecor.
 ///
 /// # Safety
 ///
 /// `frame` must be a valid frame handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn libdecor_frame_set_visibility(frame: *mut libdecor_frame, visible: bool) {
-    with_frame(frame, |ctx, id| {
-        if let Some(mut f) = ctx.frame(id) {
-            let _ = f.set_visibility(visible);
-        }
+    let applied = with_frame_ret(frame, false, |ctx, id| {
+        let Some(mut f) = ctx.frame(id) else {
+            return false;
+        };
+        let _ = f.set_visibility(visible);
+        f.content_size().is_ok_and(|(w, h)| w > 0 && h > 0)
     });
+    if applied && let Some(frame) = NonNull::new(frame.cast::<FrameBox>()) {
+        unsafe { invoke_commit(frame) };
+    }
 }
 
 /// Return whether the frame's decorations are currently visible.
@@ -709,6 +718,18 @@ pub(crate) unsafe fn invoke_configure(frame: NonNull<FrameBox>, cfg: *mut libdec
     let user_data = frame_ref.user_data;
     if let Some(cb) = iface.configure {
         unsafe { cb(frame.as_ptr().cast(), cfg, user_data) };
+    }
+}
+
+/// # Safety
+///
+/// `frame` must be the [`NonNull`] returned by [`libdecor_decorate`].
+unsafe fn invoke_commit(frame: NonNull<FrameBox>) {
+    let frame_ref = unsafe { frame.as_ref() };
+    let iface = unsafe { frame_ref.iface.as_ref() };
+    let user_data = frame_ref.user_data;
+    if let Some(cb) = iface.commit {
+        unsafe { cb(frame.as_ptr().cast(), user_data) };
     }
 }
 
