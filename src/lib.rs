@@ -2,10 +2,12 @@
 //!
 //! `libdecor` is a Rust reimplementation of the [libdecor] C library. It
 //! takes care of the boilerplate around `xdg_wm_base` /
-//! `xdg_surface` / `xdg_toplevel`, negotiates server-side decorations
-//! through `xdg-decoration-unstable-v1` where supported, and falls back
-//! to leaving the window undecorated otherwise. No GTK, no Cairo, no
-//! Pango.
+//! `xdg_surface` / `xdg_toplevel` and uses `xdg-decoration-unstable-v1`
+//! to agree on the decoration mode with the compositor. If the
+//! compositor draws the decorations, libdecor draws nothing. Otherwise,
+//! it draws a small frame with a titlebar, buttons, resize borders and a
+//! drop shadow. Borderless and fullscreen windows get no frame. No GTK,
+//! no Cairo, no Pango.
 //!
 //! # Quick start
 //!
