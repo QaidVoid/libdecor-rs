@@ -1,3 +1,20 @@
+## 0.1.3 — 2026-12-08
+
+### Bug Fixes
+
+- Leave fullscreen correctly with SDL (#9)
+- Honour frame visibility for borderless windows (#8)
+
+### Documentation
+
+- Describe decoration behaviour correctly in crate docs
+- Update README for current status
+
+## 0.1.2 — 2026-09-15
+
+### C-api
+
+- Stop passing a second linker version script (#6)
 
 ## 0.1.1 — 2026-06-12
 
