@@ -107,9 +107,9 @@ pub(crate) struct FrameSlot {
 impl FrameSlot {
     /// Decoration overhead in each direction `(top, bottom, left, right)`
     /// in surface-local pixels. Zero in every dimension when no CSD is
-    /// active.
+    /// active or the decorations are hidden.
     pub(crate) fn decoration_overhead(&self) -> (i32, i32, i32, i32) {
-        if self.csd.is_some() {
+        if self.csd.is_some() && self.visible {
             (
                 TITLEBAR_HEIGHT + BORDER_WIDTH,
                 BORDER_WIDTH,

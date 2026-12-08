@@ -147,18 +147,27 @@ pub unsafe extern "C" fn libdecor_frame_set_user_data(
     }
 }
 
-/// Set the decoration visibility flag.
+/// Show or hide the frame's decorations.
+///
+/// Once the frame has a content size, the change is applied immediately
+/// and the frame's `commit` callback asks the client to commit its
+/// surface, matching upstream libdecor.
 ///
 /// # Safety
 ///
 /// `frame` must be a valid frame handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn libdecor_frame_set_visibility(frame: *mut libdecor_frame, visible: bool) {
-    with_frame(frame, |ctx, id| {
-        if let Some(mut f) = ctx.frame(id) {
-            let _ = f.set_visibility(visible);
-        }
+    let applied = with_frame_ret(frame, false, |ctx, id| {
+        let Some(mut f) = ctx.frame(id) else {
+            return false;
+        };
+        let _ = f.set_visibility(visible);
+        f.content_size().is_ok_and(|(w, h)| w > 0 && h > 0)
     });
+    if applied && let Some(frame) = NonNull::new(frame.cast::<FrameBox>()) {
+        unsafe { invoke_commit(frame) };
+    }
 }
 
 /// Return whether the frame's decorations are currently visible.
@@ -169,8 +178,7 @@ pub unsafe extern "C" fn libdecor_frame_set_visibility(frame: *mut libdecor_fram
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn libdecor_frame_is_visible(frame: *mut libdecor_frame) -> bool {
     with_frame_ret(frame, false, |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.is_visible().ok())
             .unwrap_or(false)
     })
@@ -231,9 +239,10 @@ pub unsafe extern "C" fn libdecor_frame_get_title(frame: *mut libdecor_frame) ->
     };
     let ctx = unsafe { &mut *b.ctx.as_ptr() };
     let id = b.id;
-    let title = ctx
-        .rust
-        .with(|c| c.frame(id).and_then(|f| f.title().ok().flatten().map(|s| s.to_owned())));
+    let title = ctx.rust.with(|c| {
+        c.frame(id)
+            .and_then(|f| f.title().ok().flatten().map(|s| s.to_owned()))
+    });
     let Some(title) = title else {
         return core::ptr::null();
     };
@@ -315,8 +324,7 @@ pub unsafe extern "C" fn libdecor_frame_has_capability(
 ) -> bool {
     let rcaps = capabilities_from_c(caps);
     with_frame_ret(frame, false, |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.has_capability(rcaps).ok())
             .unwrap_or(false)
     })
@@ -332,8 +340,7 @@ pub unsafe extern "C" fn libdecor_frame_get_capabilities(
     frame: *mut libdecor_frame,
 ) -> libdecor_capabilities {
     with_frame_ret(frame, 0, |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.capabilities().ok())
             .map(capabilities_to_c)
             .unwrap_or(0)
@@ -402,8 +409,7 @@ pub unsafe extern "C" fn libdecor_frame_translate_coordinate(
     frame_y: *mut c_int,
 ) {
     let (fx, fy) = with_frame_ret(frame, (surface_x, surface_y), |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.translate_coordinate(surface_x, surface_y).ok())
             .unwrap_or((surface_x, surface_y))
     });
@@ -452,8 +458,7 @@ pub unsafe extern "C" fn libdecor_frame_get_min_content_size(
     height: *mut c_int,
 ) {
     let (w, h) = with_frame_ret(frame, (0, 0), |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.min_content_size().ok().flatten())
             .unwrap_or((0, 0))
     });
@@ -473,8 +478,7 @@ pub unsafe extern "C" fn libdecor_frame_get_max_content_size(
     height: *mut c_int,
 ) {
     let (w, h) = with_frame_ret(frame, (0, 0), |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.max_content_size().ok().flatten())
             .unwrap_or((0, 0))
     });
@@ -600,8 +604,7 @@ pub unsafe extern "C" fn libdecor_frame_unset_fullscreen(frame: *mut libdecor_fr
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn libdecor_frame_is_floating(frame: *mut libdecor_frame) -> bool {
     with_frame_ret(frame, false, |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.is_floating().ok())
             .unwrap_or(false)
     })
@@ -634,8 +637,7 @@ pub unsafe extern "C" fn libdecor_frame_map(frame: *mut libdecor_frame) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn libdecor_frame_get_xdg_surface(frame: *mut libdecor_frame) -> *mut c_void {
     with_frame_ret(frame, core::ptr::null_mut(), |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.xdg_surface().ok().map(XdgSurface::id))
             .map(|id| id.as_ptr().cast::<c_void>())
             .unwrap_or(core::ptr::null_mut())
@@ -648,8 +650,7 @@ pub unsafe extern "C" fn libdecor_frame_get_xdg_toplevel(
     frame: *mut libdecor_frame,
 ) -> *mut c_void {
     with_frame_ret(frame, core::ptr::null_mut(), |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.xdg_toplevel().ok().map(XdgToplevel::id))
             .map(|id| id.as_ptr().cast::<c_void>())
             .unwrap_or(core::ptr::null_mut())
@@ -662,8 +663,7 @@ pub unsafe extern "C" fn libdecor_frame_get_wm_capabilities(
     frame: *mut libdecor_frame,
 ) -> libdecor_wm_capabilities {
     with_frame_ret(frame, 0, |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.wm_capabilities().ok())
             .map(wm_capabilities_to_c)
             .unwrap_or(0)
@@ -718,6 +718,18 @@ pub(crate) unsafe fn invoke_configure(frame: NonNull<FrameBox>, cfg: *mut libdec
     let user_data = frame_ref.user_data;
     if let Some(cb) = iface.configure {
         unsafe { cb(frame.as_ptr().cast(), cfg, user_data) };
+    }
+}
+
+/// # Safety
+///
+/// `frame` must be the [`NonNull`] returned by [`libdecor_decorate`].
+unsafe fn invoke_commit(frame: NonNull<FrameBox>) {
+    let frame_ref = unsafe { frame.as_ref() };
+    let iface = unsafe { frame_ref.iface.as_ref() };
+    let user_data = frame_ref.user_data;
+    if let Some(cb) = iface.commit {
+        unsafe { cb(frame.as_ptr().cast(), user_data) };
     }
 }
 

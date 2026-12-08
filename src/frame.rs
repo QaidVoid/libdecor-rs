@@ -171,11 +171,14 @@ impl<'a> Frame<'a> {
     ///
     /// libdecor uses this to support borderless windows. The underlying
     /// `wl_surface` is always present; only the (possibly client-drawn)
-    /// decoration is toggled.
+    /// decoration is toggled. Hiding removes the client-drawn titlebar,
+    /// shadow and resize borders, and the content area grows to fill the
+    /// window. Once the frame has a content size, the window geometry and
+    /// decorations are updated immediately; commit the content
+    /// `wl_surface` afterwards for the change to reach the compositor.
     pub fn set_visibility(&mut self, visible: bool) -> Result<()> {
-        let slot = self.slot_mut()?;
-        slot.visible = visible;
-        Ok(())
+        self.slot_mut()?.visible = visible;
+        self.apply_decorations()
     }
 
     /// Get the current decoration visibility.
@@ -282,10 +285,6 @@ impl<'a> Frame<'a> {
     /// size. If libdecor is drawing the decorations, the titlebar is
     /// re-rendered at the new width and its `wl_subsurface` committed.
     pub fn commit(&mut self, state: &State, configuration: Option<&Configuration>) -> Result<()> {
-        let id = self.id;
-        let shm = self.ctx.inner.shm.clone();
-        let qh = self.ctx.inner.qh.clone();
-
         let slot = self.slot_mut()?;
         if let Some(cfg) = configuration {
             slot.xdg_surface.ack_configure(cfg.serial);
@@ -294,36 +293,40 @@ impl<'a> Frame<'a> {
             }
         }
         slot.content_size = (state.content_width, state.content_height);
+        self.apply_decorations()
+    }
+
+    fn apply_decorations(&mut self) -> Result<()> {
+        let shm = self.ctx.inner.shm.clone();
+        let qh = self.ctx.inner.qh.clone();
+        let slot = self.slot_mut()?;
+        let (width, height) = slot.content_size;
 
         let (top, bottom, left, right) = slot.decoration_overhead();
-        if top > 0 || bottom > 0 || left > 0 || right > 0 {
+        if slot.csd.is_some() && width > 0 && height > 0 {
             slot.xdg_surface.set_window_geometry(
                 -left,
                 -top,
-                state.content_width + left + right,
-                state.content_height + top + bottom,
+                width + left + right,
+                height + top + bottom,
             );
         }
 
-        let title = slot.title.clone();
-        if let Some(dec) = slot.csd.as_mut() {
-            dec.active = slot.window_state.contains(WindowState::ACTIVE);
-            dec.buttons = compute_buttons(
-                slot.capabilities,
-                slot.wm_capabilities,
-                slot.wm_capabilities_known,
-            );
-            dec.render(
-                &shm,
-                &qh,
-                state.content_width,
-                state.content_height,
-                title.as_deref(),
-            )?;
+        let Some(dec) = slot.csd.as_mut() else {
+            return Ok(());
+        };
+        if !slot.visible {
+            dec.hide();
+            return Ok(());
         }
-
-        let _ = id;
-        Ok(())
+        dec.show();
+        dec.active = slot.window_state.contains(WindowState::ACTIVE);
+        dec.buttons = compute_buttons(
+            slot.capabilities,
+            slot.wm_capabilities,
+            slot.wm_capabilities_known,
+        );
+        dec.render(&shm, &qh, width, height, slot.title.as_deref())
     }
 
     /// Translate surface-local coordinates to frame-local coordinates.

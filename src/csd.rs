@@ -74,6 +74,9 @@ pub(crate) struct Decoration {
     /// the client's [`Capabilities`](crate::Capabilities) and the
     /// compositor's [`WmCapabilities`](crate::WmCapabilities).
     pub(crate) buttons: ButtonSet,
+    /// Set while the frame's decorations are hidden. Suppresses
+    /// rendering so pointer feedback cannot re-attach buffers.
+    hidden: bool,
 }
 
 /// Bitfield-ish struct describing which titlebar buttons are visible.
@@ -155,6 +158,7 @@ impl Decoration {
             hover: None,
             pressed: None,
             buttons: ButtonSet::all(),
+            hidden: false,
         }
     }
 
@@ -195,7 +199,7 @@ impl Decoration {
         content_height: i32,
         title: Option<&str>,
     ) -> Result<()> {
-        if content_width <= 0 || content_height <= 0 {
+        if self.hidden || content_width <= 0 || content_height <= 0 {
             return Ok(());
         }
 
@@ -294,6 +298,35 @@ impl Decoration {
         )?;
 
         Ok(())
+    }
+
+    /// Detach every buffer so no decoration is drawn or receives input.
+    /// Rendering stays suppressed until [`show`](Self::show) is called.
+    pub(crate) fn hide(&mut self) {
+        if self.hidden {
+            return;
+        }
+        self.hidden = true;
+        self.hover = None;
+        self.pressed = None;
+        for sub in std::iter::once(&mut self.shadow)
+            .chain(self.borders.iter_mut())
+            .chain(std::iter::once(&mut self.titlebar))
+        {
+            sub.wl_surface.attach(None, 0, 0);
+            sub.wl_surface.commit();
+            if let Some(rb) = sub.current.take() {
+                rb.buffer.destroy();
+                rb.pool.destroy();
+            }
+            sub.width = 0;
+            sub.height = 0;
+        }
+    }
+
+    /// Allow rendering again after [`hide`](Self::hide).
+    pub(crate) fn show(&mut self) {
+        self.hidden = false;
     }
 
     /// Hit-test a titlebar-local pointer position against the buttons.
