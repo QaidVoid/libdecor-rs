@@ -296,6 +296,26 @@ impl Decoration {
         Ok(())
     }
 
+    /// Detach every buffer so no decoration is drawn or receives input.
+    /// The next [`render`](Self::render) reallocates and repaints.
+    pub(crate) fn hide(&mut self) {
+        self.hover = None;
+        self.pressed = None;
+        for sub in std::iter::once(&mut self.shadow)
+            .chain(self.borders.iter_mut())
+            .chain(std::iter::once(&mut self.titlebar))
+        {
+            sub.wl_surface.attach(None, 0, 0);
+            sub.wl_surface.commit();
+            if let Some(rb) = sub.current.take() {
+                rb.buffer.destroy();
+                rb.pool.destroy();
+            }
+            sub.width = 0;
+            sub.height = 0;
+        }
+    }
+
     /// Hit-test a titlebar-local pointer position against the buttons.
     pub(crate) fn hit_test(&self, x: f64, y: f64) -> Option<ButtonKind> {
         if y < 0.0 || y > TITLEBAR_HEIGHT as f64 {

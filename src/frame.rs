@@ -171,10 +171,16 @@ impl<'a> Frame<'a> {
     ///
     /// libdecor uses this to support borderless windows. The underlying
     /// `wl_surface` is always present; only the (possibly client-drawn)
-    /// decoration is toggled.
+    /// decoration is toggled. Hiding removes the client-drawn titlebar,
+    /// shadow and resize borders. The content area grows to fill the
+    /// window, so call [`commit`](Self::commit) afterwards for the new
+    /// layout to take effect.
     pub fn set_visibility(&mut self, visible: bool) -> Result<()> {
         let slot = self.slot_mut()?;
         slot.visible = visible;
+        if !visible && let Some(dec) = slot.csd.as_mut() {
+            dec.hide();
+        }
         Ok(())
     }
 
@@ -296,7 +302,7 @@ impl<'a> Frame<'a> {
         slot.content_size = (state.content_width, state.content_height);
 
         let (top, bottom, left, right) = slot.decoration_overhead();
-        if top > 0 || bottom > 0 || left > 0 || right > 0 {
+        if slot.csd.is_some() {
             slot.xdg_surface.set_window_geometry(
                 -left,
                 -top,
@@ -306,7 +312,8 @@ impl<'a> Frame<'a> {
         }
 
         let title = slot.title.clone();
-        if let Some(dec) = slot.csd.as_mut() {
+        let visible = slot.visible;
+        if let Some(dec) = slot.csd.as_mut().filter(|_| visible) {
             dec.active = slot.window_state.contains(WindowState::ACTIVE);
             dec.buttons = compute_buttons(
                 slot.capabilities,

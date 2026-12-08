@@ -169,8 +169,7 @@ pub unsafe extern "C" fn libdecor_frame_set_visibility(frame: *mut libdecor_fram
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn libdecor_frame_is_visible(frame: *mut libdecor_frame) -> bool {
     with_frame_ret(frame, false, |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.is_visible().ok())
             .unwrap_or(false)
     })
@@ -231,9 +230,10 @@ pub unsafe extern "C" fn libdecor_frame_get_title(frame: *mut libdecor_frame) ->
     };
     let ctx = unsafe { &mut *b.ctx.as_ptr() };
     let id = b.id;
-    let title = ctx
-        .rust
-        .with(|c| c.frame(id).and_then(|f| f.title().ok().flatten().map(|s| s.to_owned())));
+    let title = ctx.rust.with(|c| {
+        c.frame(id)
+            .and_then(|f| f.title().ok().flatten().map(|s| s.to_owned()))
+    });
     let Some(title) = title else {
         return core::ptr::null();
     };
@@ -315,8 +315,7 @@ pub unsafe extern "C" fn libdecor_frame_has_capability(
 ) -> bool {
     let rcaps = capabilities_from_c(caps);
     with_frame_ret(frame, false, |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.has_capability(rcaps).ok())
             .unwrap_or(false)
     })
@@ -332,8 +331,7 @@ pub unsafe extern "C" fn libdecor_frame_get_capabilities(
     frame: *mut libdecor_frame,
 ) -> libdecor_capabilities {
     with_frame_ret(frame, 0, |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.capabilities().ok())
             .map(capabilities_to_c)
             .unwrap_or(0)
@@ -402,8 +400,7 @@ pub unsafe extern "C" fn libdecor_frame_translate_coordinate(
     frame_y: *mut c_int,
 ) {
     let (fx, fy) = with_frame_ret(frame, (surface_x, surface_y), |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.translate_coordinate(surface_x, surface_y).ok())
             .unwrap_or((surface_x, surface_y))
     });
@@ -452,8 +449,7 @@ pub unsafe extern "C" fn libdecor_frame_get_min_content_size(
     height: *mut c_int,
 ) {
     let (w, h) = with_frame_ret(frame, (0, 0), |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.min_content_size().ok().flatten())
             .unwrap_or((0, 0))
     });
@@ -473,8 +469,7 @@ pub unsafe extern "C" fn libdecor_frame_get_max_content_size(
     height: *mut c_int,
 ) {
     let (w, h) = with_frame_ret(frame, (0, 0), |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.max_content_size().ok().flatten())
             .unwrap_or((0, 0))
     });
@@ -600,8 +595,7 @@ pub unsafe extern "C" fn libdecor_frame_unset_fullscreen(frame: *mut libdecor_fr
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn libdecor_frame_is_floating(frame: *mut libdecor_frame) -> bool {
     with_frame_ret(frame, false, |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.is_floating().ok())
             .unwrap_or(false)
     })
@@ -634,8 +628,7 @@ pub unsafe extern "C" fn libdecor_frame_map(frame: *mut libdecor_frame) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn libdecor_frame_get_xdg_surface(frame: *mut libdecor_frame) -> *mut c_void {
     with_frame_ret(frame, core::ptr::null_mut(), |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.xdg_surface().ok().map(XdgSurface::id))
             .map(|id| id.as_ptr().cast::<c_void>())
             .unwrap_or(core::ptr::null_mut())
@@ -648,8 +641,7 @@ pub unsafe extern "C" fn libdecor_frame_get_xdg_toplevel(
     frame: *mut libdecor_frame,
 ) -> *mut c_void {
     with_frame_ret(frame, core::ptr::null_mut(), |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.xdg_toplevel().ok().map(XdgToplevel::id))
             .map(|id| id.as_ptr().cast::<c_void>())
             .unwrap_or(core::ptr::null_mut())
@@ -662,8 +654,7 @@ pub unsafe extern "C" fn libdecor_frame_get_wm_capabilities(
     frame: *mut libdecor_frame,
 ) -> libdecor_wm_capabilities {
     with_frame_ret(frame, 0, |ctx, id| {
-        ctx
-            .frame(id)
+        ctx.frame(id)
             .and_then(|f| f.wm_capabilities().ok())
             .map(wm_capabilities_to_c)
             .unwrap_or(0)
